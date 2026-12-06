@@ -118,10 +118,6 @@ def extraer_items_pagina_dian(pagina, cabecera):
             total_calculado = round((subtotal_linea - descuento) / cantidad, 4) if cantidad > 0 else 0.0
 
             filas_productos.append({
-                "Numero_Factura": cabecera.get("Numero_Factura", ""),
-                "Fecha_Emision": cabecera.get("Fecha_Emision", ""),
-                "Emisor": cabecera.get("Emisor_Nombre", ""),
-                "NIT_Emisor": cabecera.get("Emisor_NIT", ""),
                 "Nro": int(nro_col),
                 "Codigo_Producto": cod_limpio,
                 "Descripcion": descripcion,
