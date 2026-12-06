@@ -12,15 +12,16 @@ st.set_page_config(
 
 
 def limpiar_numero_dian(valor_str):
+    """Convierte cadenas numéricas formato DIAN (ej. '$ 1.123.200,00' o '19.00') a float/int."""
     if not valor_str:
         return 0.0
-    limpio = str(valor_str).replace('$', '').replace('\n', '').strip()
-    if not limpio or limpio == '-':
+    limpio = str(valor_str).replace("$", "").replace("\n", "").strip()
+    if not limpio or limpio == "-":
         return 0.0
-    if ',' in limpio and '.' in limpio:
-        limpio = limpio.replace('.', '').replace(',', '.')
-    elif ',' in limpio:
-        limpio = limpio.replace(',', '.')
+    if "," in limpio and "." in limpio:
+        limpio = limpio.replace(".", "").replace(",", ".")
+    elif "," in limpio:
+        limpio = limpio.replace(",", ".")
     try:
         num = float(limpio)
         return int(num) if num.is_integer() else round(num, 2)
@@ -28,27 +29,35 @@ def limpiar_numero_dian(valor_str):
         return 0.0
 
 
+def limpiar_codigo_producto(cod_raw):
+    """Une líneas y limpia espacios en códigos de producto partidos o largos."""
+    if not cod_raw:
+        return ""
+    return re.sub(r"\s+", "", str(cod_raw)).strip()
+
+
 def extraer_cabecera_dian(texto_p1):
+    """Extrae metadatos generales de la factura electrónica DIAN desde la primera página."""
     datos = {
-        'Numero_Factura': '',
-        'Fecha_Emision': '',
-        'Fecha_Vencimiento': '',
-        'Emisor_Nombre': '',
-        'Emisor_NIT': '',
-        'Adquiriente_Nombre': '',
-        'Adquiriente_NIT': '',
-        'CUFE': ''
+        "Numero_Factura": "",
+        "Fecha_Emision": "",
+        "Fecha_Vencimiento": "",
+        "Emisor_Nombre": "",
+        "Emisor_NIT": "",
+        "Adquiriente_Nombre": "",
+        "Adquiriente_NIT": "",
+        "CUFE": ""
     }
 
     patrones = {
-        'Numero_Factura': r'N[úu]mero de Factura:\s*([^\n]+)',
-        'Fecha_Emision': r'Fecha de Emisi[óo]n:\s*(\d{2}/\d{2}/\d{4})',
-        'Fecha_Vencimiento': r'Fecha de Vencimiento:\s*(\d{2}/\d{2}/\d{4})',
-        'Emisor_Nombre': r'Raz[óo]n Social:\s*([^\n]+)',
-        'Emisor_NIT': r'Nit del Emisor:\s*([^\n]+)',
-        'Adquiriente_Nombre': r'Nombre o Raz[óo]n Social:\s*([^\n]+)',
-        'Adquiriente_NIT': r'N[úu]mero Documento:\s*([^\n]+)',
-        'CUFE': r'CUFE\s*:\s*\n?([a-fA-F0-9]{60,120})'
+        "Numero_Factura": r"N[úu]mero de Factura:\s*([^\n]+)",
+        "Fecha_Emision": r"Fecha de Emisi[óo]n:\s*(\d{2}/\d{2}/\d{4})",
+        "Fecha_Vencimiento": r"Fecha de Vencimiento:\s*(\d{2}/\d{2}/\d{4})",
+        "Emisor_Nombre": r"Raz[óo]n Social:\s*([^\n]+)",
+        "Emisor_NIT": r"Nit del Emisor:\s*([^\n]+)",
+        "Adquiriente_Nombre": r"Nombre o Raz[óo]n Social:\s*([^\n]+)",
+        "Adquiriente_NIT": r"N[úu]mero Documento:\s*([^\n]+)",
+        "CUFE": r"CUFE\s*:\s*\n?([a-fA-F0-9]{60,120})"
     }
 
     for clave, patron in patrones.items():
@@ -59,87 +68,104 @@ def extraer_cabecera_dian(texto_p1):
     return datos
 
 
+def extraer_items_pagina_dian(pagina, cabecera, nombre_archivo):
+    """Extrae filas de 'Detalles de Productos' tolerando códigos largos/partidos y saltos de línea."""
+    filas_productos = []
+    tablas = pagina.extract_tables() or []
+
+    for tabla in tablas:
+        for fila in tabla:
+            if not fila or len(fila) < 6:
+                continue
+
+            celdas = [str(c).strip() if c is not None else "" for c in fila]
+            nro_col = re.sub(r"\s+", "", celdas[0])
+
+            # Fila de ítem: primera columna es el número de ítem (1, 2, 3...)
+            if not re.fullmatch(r"\d{1,4}", nro_col):
+                continue
+
+            cod_limpio = limpiar_codigo_producto(celdas[1] if len(celdas) > 1 else "")
+            if not re.fullmatch(r"[A-Za-z0-9\-]{4,25}", cod_limpio):
+                continue
+
+            desc_raw = celdas[2] if len(celdas) > 2 else ""
+            descripcion = re.sub(r"\s+", " ", desc_raw.replace("\n", " ")).strip()
+
+            tokens = [
+                re.sub(r"\s+", " ", c).strip()
+                for c in celdas[3:]
+                if c and c.strip() not in ("$", "")
+            ]
+
+            um = tokens[0] if len(tokens) > 0 else ""
+            cantidad = limpiar_numero_dian(tokens[1]) if len(tokens) > 1 else 0
+            precio_unit = limpiar_numero_dian(tokens[2]) if len(tokens) > 2 else 0
+            descuento = limpiar_numero_dian(tokens[3]) if len(tokens) > 3 else 0
+            recargo = limpiar_numero_dian(tokens[4]) if len(tokens) > 4 else 0
+            subtotal_linea = limpiar_numero_dian(tokens[-1]) if len(tokens) >= 6 else 0
+
+            iva_valor = 0.0
+            iva_pct = 0.0
+            if len(tokens) >= 7:
+                posible_pct = limpiar_numero_dian(tokens[-2])
+                if posible_pct in (0, 5, 8, 19):
+                    iva_pct = posible_pct
+                    iva_valor = limpiar_numero_dian(tokens[-3]) if len(tokens) >= 8 else 0.0
+                else:
+                    iva_valor = limpiar_numero_dian(tokens[5]) if len(tokens) > 5 else 0.0
+                    iva_pct = limpiar_numero_dian(tokens[6]) if len(tokens) > 6 else 0.0
+
+            total_calculado = round((subtotal_linea - descuento) / cantidad, 4)
+
+            filas_productos.append({
+                "Archivo_PDF": nombre_archivo,
+                "Numero_Factura": cabecera.get("Numero_Factura", ""),
+                "Fecha_Emision": cabecera.get("Fecha_Emision", ""),
+                "Emisor": cabecera.get("Emisor_Nombre", ""),
+                "NIT_Emisor": cabecera.get("Emisor_NIT", ""),
+                "Adquiriente": cabecera.get("Adquiriente_Nombre", ""),
+                "Nro": int(nro_col),
+                "Codigo_Producto": cod_limpio,
+                "Descripcion": descripcion,
+                "U_M": um,
+                "Cantidad": cantidad,
+                "Precio_Unitario": precio_unit,
+                "Descuento_Detalle": descuento,
+                "Recargo_Detalle": recargo,
+                "IVA_Valor": iva_valor,
+                "IVA_Porcentaje": iva_pct,
+                "Subtotal_Linea": subtotal_linea,
+                "Calculado": total_calculado,
+            })
+
+    return filas_productos
+
+
 def procesar_pdf_dian(archivo_bytes, nombre_archivo):
     filas_productos = []
     cabecera = {}
 
     with pdfplumber.open(io.BytesIO(archivo_bytes)) as pdf:
         for idx, pagina in enumerate(pdf.pages):
-            texto_pag = pagina.extract_text() or ''
+            texto_pag = pagina.extract_text() or ""
             if idx == 0:
                 cabecera = extraer_cabecera_dian(texto_pag)
 
-            tablas = pagina.extract_tables()
-            for tabla in tablas:
-                for fila in tabla:
-                    if not fila or len(fila) < 10:
-                        continue
-
-                    celdas = [str(c).strip() if c is not None else '' for c in fila]
-                    nro_col = celdas[0].replace('\n', ' ').strip()
-
-                    if re.fullmatch(r'\d{1,4}', nro_col):
-                        cod_col = celdas[1].replace('\n', '').strip()
-                        if not re.fullmatch(r'\d{6,10}', cod_col):
-                            continue
-
-                        desc_raw = celdas[2] if len(celdas) > 2 else ''
-                        descripcion = re.sub(r'\s+', ' ', desc_raw.replace('\n', '')).strip()
-                        valores_texto = [c for c in celdas[3:] if c and c != '$']
-
-                        um = valores_texto[0].replace('\n', '').strip() if len(valores_texto) > 0 else ''
-                        cantidad = limpiar_numero_dian(valores_texto[1]) if len(valores_texto) > 1 else 0
-                        precio_unit = limpiar_numero_dian(valores_texto[2]) if len(valores_texto) > 2 else 0
-                        descuento = limpiar_numero_dian(valores_texto[3]) if len(valores_texto) > 3 else 0
-                        recargo = limpiar_numero_dian(valores_texto[4]) if len(valores_texto) > 4 else 0
-                        subtotal_linea = limpiar_numero_dian(valores_texto[-1]) if len(valores_texto) >= 6 else 0
-
-                        iva_valor = 0.0
-                        iva_pct = 0.0
-                        if len(valores_texto) >= 8:
-                            posible_pct = limpiar_numero_dian(valores_texto[-2])
-                            if posible_pct in (0, 5, 19, 8):
-                                iva_pct = posible_pct
-                                iva_valor = limpiar_numero_dian(valores_texto[-3])
-                            else:
-                                iva_valor = limpiar_numero_dian(valores_texto[5])
-                                iva_pct = limpiar_numero_dian(valores_texto[6])
-
-                        total_calculado = round((subtotal_linea - descuento) / cantidad, 4)
-
-                        filas_productos.append({
-                            'Archivo_PDF': nombre_archivo,
-                            'Numero_Factura': cabecera.get('Numero_Factura', ''),
-                            'Fecha_Emision': cabecera.get('Fecha_Emision', ''),
-                            'Emisor': cabecera.get('Emisor_Nombre', ''),
-                            'NIT_Emisor': cabecera.get('Emisor_NIT', ''),
-                            'Adquiriente': cabecera.get('Adquiriente_Nombre', ''),
-                            'Nro': int(nro_col),
-                            'Codigo_UNSPSC': cod_col,
-                            'Descripcion': descripcion,
-                            'U_M': um,
-                            'Cantidad': cantidad,
-                            'Precio_Unitario': precio_unit,
-                            'Descuento_Detalle': descuento,
-                            'Recargo_Detalle': recargo,
-                            'IVA_Valor': iva_valor,
-                            'IVA_Porcentaje': iva_pct,
-                            'Subtotal_Linea': subtotal_linea,
-                            'Calculado': total_calculado
-                        })
+            filas_productos.extend(extraer_items_pagina_dian(pagina, cabecera, nombre_archivo))
 
     return pd.DataFrame(filas_productos), cabecera
 
 
 def generar_excel_bytes(df_items, df_resumen):
     buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
-        df_items.to_excel(writer, index=False, sheet_name='Items_Productos')
-        df_resumen.to_excel(writer, index=False, sheet_name='Resumen_Facturas')
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        df_items.to_excel(writer, index=False, sheet_name="Items_Productos")
+        df_resumen.to_excel(writer, index=False, sheet_name="Resumen_Facturas")
 
-        for hoja in ['Items_Productos', 'Resumen_Facturas']:
+        for hoja in ["Items_Productos", "Resumen_Facturas"]:
             ws = writer.sheets[hoja]
-            ws.freeze_panes = 'A2'
+            ws.freeze_panes = "A2"
             for col in ws.columns:
                 max_len = max(len(str(cell.value or "")) for cell in col) + 3
                 ws.column_dimensions[col[0].column_letter].width = min(max_len, 45)
@@ -170,12 +196,12 @@ if archivos_subidos:
             df_pdf, cab = procesar_pdf_dian(archivo.read(), archivo.name)
             if not df_pdf.empty:
                 dfs.append(df_pdf)
-                cab['Archivo_PDF'] = archivo.name
-                cab['Total_Items'] = len(df_pdf)
-                cab['Suma_Unidades'] = df_pdf['Cantidad'].sum()
-                cab['Suma_Subtotal'] = df_pdf['Subtotal_Linea'].sum()
-                cab['Suma_Descuentos'] = df_pdf['Descuento_Detalle'].sum()
-                cab['Suma_IVA'] = df_pdf['IVA_Valor'].sum()
+                cab["Archivo_PDF"] = archivo.name
+                cab["Total_Items"] = len(df_pdf)
+                cab["Suma_Unidades"] = df_pdf["Cantidad"].sum()
+                cab["Suma_Subtotal"] = df_pdf["Subtotal_Linea"].sum()
+                cab["Suma_Descuentos"] = df_pdf["Descuento_Detalle"].sum()
+                cab["Suma_IVA"] = df_pdf["IVA_Valor"].sum()
                 resumenes.append(cab)
 
     if dfs:
