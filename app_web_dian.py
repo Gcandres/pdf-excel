@@ -68,7 +68,7 @@ def extraer_cabecera_dian(texto_p1):
     return datos
 
 
-def extraer_items_pagina_dian(pagina, cabecera, nombre_archivo):
+def extraer_items_pagina_dian(pagina, cabecera):
     """Extrae filas de 'Detalles de Productos' tolerando códigos largos/partidos y saltos de línea."""
     filas_productos = []
     tablas = pagina.extract_tables() or []
@@ -81,7 +81,6 @@ def extraer_items_pagina_dian(pagina, cabecera, nombre_archivo):
             celdas = [str(c).strip() if c is not None else "" for c in fila]
             nro_col = re.sub(r"\s+", "", celdas[0])
 
-            # Fila de ítem: primera columna es el número de ítem (1, 2, 3...)
             if not re.fullmatch(r"\d{1,4}", nro_col):
                 continue
 
@@ -116,15 +115,13 @@ def extraer_items_pagina_dian(pagina, cabecera, nombre_archivo):
                     iva_valor = limpiar_numero_dian(tokens[5]) if len(tokens) > 5 else 0.0
                     iva_pct = limpiar_numero_dian(tokens[6]) if len(tokens) > 6 else 0.0
 
-            total_calculado = round((subtotal_linea - descuento) / cantidad, 4)
+            total_calculado = round((subtotal_linea - descuento) / cantidad, 4) if cantidad > 0 else 0.0
 
             filas_productos.append({
-                "Archivo_PDF": nombre_archivo,
                 "Numero_Factura": cabecera.get("Numero_Factura", ""),
                 "Fecha_Emision": cabecera.get("Fecha_Emision", ""),
                 "Emisor": cabecera.get("Emisor_Nombre", ""),
                 "NIT_Emisor": cabecera.get("Emisor_NIT", ""),
-                "Adquiriente": cabecera.get("Adquiriente_Nombre", ""),
                 "Nro": int(nro_col),
                 "Codigo_Producto": cod_limpio,
                 "Descripcion": descripcion,
@@ -142,7 +139,7 @@ def extraer_items_pagina_dian(pagina, cabecera, nombre_archivo):
     return filas_productos
 
 
-def procesar_pdf_dian(archivo_bytes, nombre_archivo):
+def procesar_pdf_dian(archivo_bytes):
     filas_productos = []
     cabecera = {}
 
@@ -152,7 +149,7 @@ def procesar_pdf_dian(archivo_bytes, nombre_archivo):
             if idx == 0:
                 cabecera = extraer_cabecera_dian(texto_pag)
 
-            filas_productos.extend(extraer_items_pagina_dian(pagina, cabecera, nombre_archivo))
+            filas_productos.extend(extraer_items_pagina_dian(pagina, cabecera))
 
     return pd.DataFrame(filas_productos), cabecera
 
@@ -174,6 +171,15 @@ def generar_excel_bytes(df_items, df_resumen):
     return buffer
 
 
+# --- ESTADO DE SESIÓN ---
+if "df_final" not in st.session_state:
+    st.session_state.df_final = None
+if "df_resumen" not in st.session_state:
+    st.session_state.df_resumen = None
+if "sin_resultados" not in st.session_state:
+    st.session_state.sin_resultados = False
+
+
 # --- INTERFAZ WEB ---
 st.title("📊 Extractor de Facturas Electrónicas DIAN a Excel")
 st.markdown(
@@ -188,46 +194,61 @@ archivos_subidos = st.file_uploader(
 )
 
 if archivos_subidos:
-    dfs = []
-    resumenes = []
+    if st.button("🚀 Iniciar Extracción", type="primary"):
+        dfs = []
+        resumenes = []
 
-    with st.spinner("Extrayendo tablas de los PDF..."):
-        for archivo in archivos_subidos:
-            df_pdf, cab = procesar_pdf_dian(archivo.read(), archivo.name)
-            if not df_pdf.empty:
-                dfs.append(df_pdf)
-                cab["Archivo_PDF"] = archivo.name
-                cab["Total_Items"] = len(df_pdf)
-                cab["Suma_Unidades"] = df_pdf["Cantidad"].sum()
-                cab["Suma_Subtotal"] = df_pdf["Subtotal_Linea"].sum()
-                cab["Suma_Descuentos"] = df_pdf["Descuento_Detalle"].sum()
-                cab["Suma_IVA"] = df_pdf["IVA_Valor"].sum()
-                resumenes.append(cab)
+        with st.spinner("Extrayendo tablas de los PDF..."):
+            for archivo in archivos_subidos:
+                df_pdf, cab = procesar_pdf_dian(archivo.getvalue())
+                if not df_pdf.empty:
+                    dfs.append(df_pdf)
+                    cab["Archivo_PDF"] = archivo.name
+                    cab["Total_Items"] = len(df_pdf)
+                    cab["Suma_Unidades"] = df_pdf["Cantidad"].sum()
+                    cab["Suma_Subtotal"] = df_pdf["Subtotal_Linea"].sum()
+                    cab["Suma_Descuentos"] = df_pdf["Descuento_Detalle"].sum()
+                    cab["Suma_IVA"] = df_pdf["IVA_Valor"].sum()
+                    resumenes.append(cab)
 
-    if dfs:
-        df_final = pd.concat(dfs, ignore_index=True)
-        df_resumen = pd.DataFrame(resumenes)
+        if dfs:
+            st.session_state.df_final = pd.concat(dfs, ignore_index=True)
+            st.session_state.df_resumen = pd.DataFrame(resumenes)
+            st.session_state.sin_resultados = False
+        else:
+            st.session_state.df_final = None
+            st.session_state.df_resumen = None
+            st.session_state.sin_resultados = True
+else:
+    st.session_state.df_final = None
+    st.session_state.df_resumen = None
+    st.session_state.sin_resultados = False
 
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Facturas procesadas", len(resumenes))
-        col2.metric("Ítems extraídos", len(df_final))
-        col3.metric("Total Unidades", f"{df_final['Cantidad'].sum():,.0f}")
-        col4.metric("Subtotal Bruto", f"${df_final['Subtotal_Linea'].sum():,.0f}")
+if st.session_state.sin_resultados:
+    st.warning("No se encontraron tablas con el formato de Representación Gráfica DIAN en los archivos subidos.")
 
-        excel_data = generar_excel_bytes(df_final, df_resumen)
+if st.session_state.df_final is not None:
+    df_final = st.session_state.df_final
+    df_resumen = st.session_state.df_resumen
 
-        st.download_button(
-            label="⬇️ Descargar Excel Completo (.xlsx)",
-            data=excel_data,
-            file_name="Facturas_DIAN_Extraidas.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary"
-        )
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Facturas procesadas", len(df_resumen))
+    col2.metric("Ítems extraídos", len(df_final))
+    col3.metric("Total Unidades", f"{df_final['Cantidad'].sum():,.0f}")
+    col4.metric("Subtotal Bruto", f"${df_final['Subtotal_Linea'].sum():,.0f}")
 
-        tab1, tab2 = st.tabs(["📦 Detalle de Productos", "🧾 Resumen de Facturas"])
-        with tab1:
-            st.dataframe(df_final, use_container_width=True, height=450)
-        with tab2:
-            st.dataframe(df_resumen, use_container_width=True)
-    else:
-        st.warning("No se encontraron tablas con el formato de Representación Gráfica DIAN en los archivos subidos.")
+    excel_data = generar_excel_bytes(df_final, df_resumen)
+
+    st.download_button(
+        label="⬇️ Descargar Excel Completo (.xlsx)",
+        data=excel_data,
+        file_name="Facturas_DIAN_Extraidas.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary"
+    )
+
+    tab1, tab2 = st.tabs(["📦 Detalle de Productos", "🧾 Resumen de Facturas"])
+    with tab1:
+        st.dataframe(df_final, use_container_width=True, height=450)
+    with tab2:
+        st.dataframe(df_resumen, use_container_width=True)
