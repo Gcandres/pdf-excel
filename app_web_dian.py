@@ -105,7 +105,7 @@ def procesar_pdf_dian(archivo_bytes, nombre_archivo):
                                 iva_valor = limpiar_numero_dian(valores_texto[5])
                                 iva_pct = limpiar_numero_dian(valores_texto[6])
 
-                        total_con_iva = round(subtotal_linea - descuento + recargo + iva_valor, 2)
+                        total_calculado = round((subtotal_linea - descuento) / cantidad, 4)
 
                         filas_productos.append({
                             'Archivo_PDF': nombre_archivo,
@@ -125,7 +125,7 @@ def procesar_pdf_dian(archivo_bytes, nombre_archivo):
                             'IVA_Valor': iva_valor,
                             'IVA_Porcentaje': iva_pct,
                             'Subtotal_Linea': subtotal_linea,
-                            'Total_Neto_Calculado': total_con_iva
+                            'Calculado': total_calculado
                         })
 
     return pd.DataFrame(filas_productos), cabecera
