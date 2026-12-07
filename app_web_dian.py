@@ -115,7 +115,8 @@ def extraer_items_pagina_dian(pagina, cabecera):
                     iva_valor = limpiar_numero_dian(tokens[5]) if len(tokens) > 5 else 0.0
                     iva_pct = limpiar_numero_dian(tokens[6]) if len(tokens) > 6 else 0.0
 
-            total_calculado = round((subtotal_linea - descuento) / cantidad, 4) if cantidad > 0 else 0.0
+            total_calculadodct = round((subtotal_linea - descuento) / cantidad, 4) if cantidad > 0 else 0.0
+            total_calculado = round((subtotal_linea) / cantidad, 4) if cantidad > 0 else 0.0
 
             filas_productos.append({
                 "Nro": int(nro_col),
@@ -129,7 +130,8 @@ def extraer_items_pagina_dian(pagina, cabecera):
                 "IVA_Valor": iva_valor,
                 "IVA_Porcentaje": iva_pct,
                 "Subtotal_Linea": subtotal_linea,
-                "Calculado": total_calculado,
+                "Calculado con DCT": total_calculadodct,
+                "Calculado sin DCT": total_calculado,
             })
 
     return filas_productos
